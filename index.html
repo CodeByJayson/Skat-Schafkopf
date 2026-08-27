@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Kartenrunde — Schafkopf & Skat Punktezettel</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<div id="app">
+
+  <header class="board-header">
+    <div class="suits" aria-hidden="true"><span>♠</span><span>♥</span><span>♦</span><span>♣</span></div>
+    <h1>Kartenrunde</h1>
+    <p class="subtitle">Der Zettel für Schafkopf &amp; Skat</p>
+  </header>
+
+  <!-- ===================== VIEW: Gruppenübersicht ===================== -->
+  <main id="view-groups" class="view">
+    <section class="panel">
+      <h2>Deine Gruppen</h2>
+      <div id="groups-list" class="groups-list"></div>
+      <p id="groups-empty" class="empty-hint hidden">Noch keine Gruppe angelegt. Leg los und gründe deinen Tisch.</p>
+      <button id="btn-new-group" class="chip-btn gold">+ Neue Gruppe</button>
+    </section>
+  </main>
+
+  <!-- ===================== VIEW: Neue Gruppe ===================== -->
+  <main id="view-newgroup" class="view">
+    <section class="panel">
+      <button class="link-btn" data-nav="groups">&larr; zurück</button>
+      <h2>Neue Gruppe</h2>
+
+      <label class="field-label" for="input-group-name">Name des Tisches</label>
+      <input id="input-group-name" class="text-input" type="text" placeholder="z. B. Stammtisch Freitag" maxlength="40">
+
+      <p class="field-label">Spiel</p>
+      <div class="game-toggle">
+        <button type="button" class="game-choice" data-game="schafkopf">
+          <span class="game-choice-suit">♣</span>
+          <span>Schafkopf</span>
+          <small>4 Spieler</small>
+        </button>
+        <button type="button" class="game-choice" data-game="skat">
+          <span class="game-choice-suit">♦</span>
+          <span>Skat</span>
+          <small>3 Spieler</small>
+        </button>
+      </div>
+
+      <div id="player-name-fields" class="player-name-fields hidden"></div>
+
+      <button id="btn-create-group" class="chip-btn gold" disabled>Gruppe anlegen</button>
+    </section>
+  </main>
+
+  <!-- ===================== VIEW: Gruppe / Scoreboard ===================== -->
+  <main id="view-group" class="view">
+    <div class="group-header">
+      <button class="link-btn" data-nav="groups">&larr; Gruppen</button>
+      <div class="group-header-title">
+        <h2 id="group-title"></h2>
+        <span id="group-subtitle" class="group-subtitle"></span>
+      </div>
+      <button id="btn-delete-group" class="link-btn danger">löschen</button>
+    </div>
+
+    <section class="scoreboard-wrap">
+      <table id="score-table"></table>
+    </section>
+
+    <div class="actions">
+      <button id="btn-new-round" class="chip-btn gold">Neue Runde eintragen</button>
+      <button id="btn-undo-round" class="chip-btn ghost">Letzte Runde rückgängig</button>
+    </div>
+
+    <section class="history">
+      <h3>Verlauf</h3>
+      <div id="round-history" class="round-history"></div>
+    </section>
+  </main>
+
+</div>
+
+<!-- ===================== MODAL: Rundeneingabe ===================== -->
+<div id="modal-overlay" class="modal-overlay hidden">
+  <div class="modal">
+    <button id="modal-close" class="modal-close" aria-label="Schließen">&times;</button>
+    <div id="modal-content"></div>
+  </div>
+</div>
+
+<script src="script.js"></script>
+</body>
+</html>
