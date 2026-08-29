@@ -34,61 +34,93 @@ function getCurrentGroup() {
 
 /* =========================================================
    SCORING LOGIC — SCHAFKOPF
+   (Grundtarif + Schneider/Schwarz-Bonus) × Kontra/Re × Tout
    ========================================================= */
-const SCHAFKOPF_BASIS = { sauspiel: 1, wenz: 3, solo: 3, ramsch: 1 };
-
-// Basiswert -> inkl. Schneider/Schwarz-Zuschlag -> mal 2^Klopfer
-function schafkopfWert(basis, augen, klopfer, zuschlaegeAnwenden) {
-  let punkte = basis;
-  if (zuschlaegeAnwenden) {
-    if (augen >= 91 || augen <= 30) punkte += 1; // Schneider
-    if (augen === 120 || augen === 0) punkte += 1; // Schwarz
-  }
-  punkte = punkte * Math.pow(2, klopfer);
-  return punkte;
-}
+const SCHAFKOPF_GRUNDTARIF = { sauspiel: 2, solo: 3 };
+const SOLO_ART_LABEL = { solo: 'Solo', wenz: 'Wenz', geier: 'Geier', farbgeier: 'Farbgeier', bettel: 'Bettel' };
+const SIE_WERT = 15; // fester Wert pro Gegenspieler, unverlierbares Solo Tout
 
 // Baut ein Rundenergebnis (deltas je Spielerindex) für Schafkopf
 function buildSchafkopfRound(cfg, playerCount) {
   const deltas = new Array(playerCount).fill(0);
-  let desc = '', detail = '';
 
-  if (cfg.spieltyp === 'sauspiel') {
-    const wert = schafkopfWert(SCHAFKOPF_BASIS.sauspiel, cfg.augen, cfg.klopfer, true);
-    const gewonnen = cfg.augen >= 61;
-    const signed = gewonnen ? wert : -wert;
-    cfg.partei.forEach(i => deltas[i] += signed);
-    for (let i = 0; i < playerCount; i++) {
-      if (!cfg.partei.includes(i)) deltas[i] -= signed;
-    }
-    desc = `Sauspiel — ${gewonnen ? 'gewonnen' : 'verloren'}`;
-    detail = `${cfg.augen} Augen · ${wert} Punkte${cfg.klopfer > 0 ? ` · ${cfg.klopfer}× geklopft` : ''}`;
-  }
-
-  if (cfg.spieltyp === 'wenz' || cfg.spieltyp === 'solo') {
-    const wert = schafkopfWert(SCHAFKOPF_BASIS[cfg.spieltyp], cfg.augen, cfg.klopfer, true);
-    const gewonnen = cfg.augen >= 61;
-    const signed = gewonnen ? wert : -wert;
-    deltas[cfg.spieler] += 3 * signed;
-    for (let i = 0; i < playerCount; i++) {
-      if (i !== cfg.spieler) deltas[i] -= signed;
-    }
-    const label = cfg.spieltyp === 'wenz' ? 'Wenz' : 'Solo';
-    desc = `${label} — ${gewonnen ? 'gewonnen' : 'verloren'}`;
-    detail = `${cfg.augen} Augen · ${wert} Punkte/Gegner${cfg.klopfer > 0 ? ` · ${cfg.klopfer}× geklopft` : ''}`;
-  }
-
+  // Ramsch: eigenständig, kein Kontra/Re/Tout, kein Schneider/Schwarz-Bonus.
+  // Verlierer = meiste Augen (bei Gleichstand: meiste Stiche), zahlt an die anderen 3.
   if (cfg.spieltyp === 'ramsch') {
-    const wert = schafkopfWert(SCHAFKOPF_BASIS.ramsch, 0, cfg.klopfer, false);
+    const wert = cfg.ramschWert || 2;
     deltas[cfg.verlierer] -= 3 * wert;
     for (let i = 0; i < playerCount; i++) {
       if (i !== cfg.verlierer) deltas[i] += wert;
     }
-    desc = 'Ramsch';
-    detail = `${wert} Punkte/Spieler${cfg.klopfer > 0 ? ` · ${cfg.klopfer}× geklopft` : ''}`;
+    return { deltas, desc: 'Ramsch', detail: `${wert} Punkte/Spieler` };
   }
 
-  return { deltas, desc, detail };
+  const soloTyp = cfg.spieltyp === 'solo';
+  const label = soloTyp ? SOLO_ART_LABEL[cfg.soloArt] : 'Sauspiel';
+
+  // Sie: unverlierbares Solo Tout, fester Wert, keine weitere Rechnung
+  if (soloTyp && cfg.sie) {
+    deltas[cfg.spieler] += 2 * SIE_WERT;
+    for (let i = 0; i < playerCount; i++) {
+      if (i !== cfg.spieler) deltas[i] -= SIE_WERT;
+    }
+    return {
+      deltas,
+      desc: `${label} — Sie`,
+      detail: `${SIE_WERT} Punkte/Gegner (fester Wert, unverlierbar)`
+    };
+  }
+
+  const grundtarif = SCHAFKOPF_GRUNDTARIF[cfg.spieltyp];
+  const isBettel = soloTyp && cfg.soloArt === 'bettel';
+  const gewonnen = isBettel ? cfg.bettelGewonnen : cfg.augen >= 61;
+
+  // Schneider/Schwarz-Bonus — entfällt bei Tout und beim Bettel (keine Trümpfe/Laufende)
+  let bonus = 0;
+  let bonusLabel = '';
+  if (!cfg.tout && !isBettel) {
+    if (cfg.augen >= 91 || cfg.augen <= 30) { bonus += 1; bonusLabel = 'Schneider'; }
+    if (cfg.augen === 120 || cfg.augen === 0) { bonus += 1; bonusLabel = 'Schwarz'; }
+  }
+
+  let punkte = grundtarif + bonus;
+
+  // Kontra/Re
+  let kontraFaktor = 1;
+  if (cfg.kontra) kontraFaktor = 2;
+  if (cfg.kontra && cfg.re) kontraFaktor = 4;
+  punkte *= kontraFaktor;
+
+  // Tout (nicht beim Bettel)
+  const toutFaktor = (soloTyp && cfg.tout && !isBettel) ? 2 : 1;
+  punkte *= toutFaktor;
+
+  const signed = gewonnen ? punkte : -punkte;
+
+  if (soloTyp) {
+    deltas[cfg.spieler] += 2 * signed;
+    for (let i = 0; i < playerCount; i++) {
+      if (i !== cfg.spieler) deltas[i] -= signed;
+    }
+  } else {
+    cfg.partei.forEach(i => deltas[i] += signed);
+    for (let i = 0; i < playerCount; i++) {
+      if (!cfg.partei.includes(i)) deltas[i] -= signed;
+    }
+  }
+
+  const parts = [];
+  parts.push(isBettel ? (gewonnen ? '0 Stiche' : 'mind. 1 Stich') : `${cfg.augen} Augen`);
+  parts.push(`${punkte} Punkte${soloTyp ? '/Gegner' : ''}`);
+  if (bonusLabel) parts.push(bonusLabel);
+  if (cfg.kontra) parts.push(cfg.re ? 'Re' : 'Kontra');
+  if (soloTyp && cfg.tout && !isBettel) parts.push('Tout');
+
+  return {
+    deltas,
+    desc: `${label} — ${gewonnen ? 'gewonnen' : 'verloren'}`,
+    detail: parts.join(' · ')
+  };
 }
 
 /* =========================================================
@@ -358,7 +390,10 @@ document.getElementById('btn-new-round').addEventListener('click', () => {
 
 /* ---------- Schafkopf Rundenformular ---------- */
 function openSchafkopfModal(g) {
-  const cfg = { spieltyp: null, partei: [], spieler: null, verlierer: null, augen: 0, klopfer: 0 };
+  const cfg = {
+    spieltyp: null, soloArt: null, partei: [], spieler: null, verlierer: null,
+    augen: 61, kontra: false, re: false, tout: false, sie: false, bettelGewonnen: true, ramschWert: 2
+  };
 
   modalContent.innerHTML = `
     <h3>Neue Runde — Schafkopf</h3>
@@ -367,15 +402,42 @@ function openSchafkopfModal(g) {
       <p class="field-label">Spieltyp</p>
       <div class="pill-group" id="sk-spieltyp">
         <button type="button" class="pill" data-v="sauspiel">Sauspiel</button>
-        <button type="button" class="pill" data-v="wenz">Wenz</button>
         <button type="button" class="pill" data-v="solo">Solo</button>
         <button type="button" class="pill" data-v="ramsch">Ramsch</button>
+      </div>
+    </div>
+
+    <div class="form-row hidden" id="sk-soloart-row">
+      <p class="field-label">Art</p>
+      <div class="pill-group" id="sk-soloart">
+        <button type="button" class="pill" data-v="solo">Solo</button>
+        <button type="button" class="pill" data-v="wenz">Wenz</button>
+        <button type="button" class="pill" data-v="geier">Geier</button>
+        <button type="button" class="pill" data-v="farbgeier">Farbgeier</button>
+        <button type="button" class="pill" data-v="bettel">Bettel</button>
       </div>
     </div>
 
     <div class="form-row hidden" id="sk-players-row">
       <p class="field-label" id="sk-players-label">Spieler</p>
       <div class="pill-group" id="sk-players"></div>
+      <p class="form-hint" id="sk-ramsch-hint">Bei Gleichstand der Augen verliert, wer die meisten Stiche gemacht hat.</p>
+    </div>
+
+    <div class="form-row hidden" id="sk-ramschwert-row">
+      <p class="field-label">Grundwert</p>
+      <div class="pill-group" id="sk-ramschwert">
+        <button type="button" class="pill" data-v="2">2 Punkte</button>
+        <button type="button" class="pill" data-v="5">5 Punkte</button>
+      </div>
+    </div>
+
+    <div class="form-row hidden" id="sk-sie-row">
+      <div class="checkbox-row"><input type="checkbox" id="sk-sie"><label for="sk-sie">Sie (8 höchste Trümpfe — unverlierbar, fester Wert)</label></div>
+    </div>
+
+    <div class="form-row hidden" id="sk-bettel-row">
+      <div class="checkbox-row"><input type="checkbox" id="sk-bettel-gewonnen" checked><label for="sk-bettel-gewonnen">Solist hat 0 Stiche gemacht (gewonnen)</label></div>
     </div>
 
     <div class="form-row hidden" id="sk-augen-row">
@@ -383,13 +445,14 @@ function openSchafkopfModal(g) {
       <input type="number" id="sk-augen" class="text-input augen-input" min="0" max="120" value="61">
     </div>
 
-    <div class="form-row">
-      <p class="field-label">Geklopft (Anzahl Leger)</p>
-      <div class="stepper">
-        <button type="button" id="sk-klopfer-minus">−</button>
-        <span id="sk-klopfer-val">0</span>
-        <button type="button" id="sk-klopfer-plus">+</button>
-      </div>
+    <div class="form-row hidden" id="sk-tout-row">
+      <div class="checkbox-row"><input type="checkbox" id="sk-tout"><label for="sk-tout">Tout angesagt (alle Stiche) — Schneider/Schwarz-Bonus entfällt</label></div>
+    </div>
+
+    <div class="form-row hidden" id="sk-kontra-row">
+      <p class="field-label">Kontra / Re</p>
+      <div class="checkbox-row"><input type="checkbox" id="sk-kontra"><label for="sk-kontra">Kontra (Gegenpartei verdoppelt)</label></div>
+      <div class="checkbox-row"><input type="checkbox" id="sk-re" disabled><label for="sk-re">Re (Spielerpartei verdoppelt erneut)</label></div>
     </div>
 
     <div class="result-preview" id="sk-preview"></div>
@@ -398,25 +461,59 @@ function openSchafkopfModal(g) {
   `;
   openModal();
 
+  const soloArtRow = document.getElementById('sk-soloart-row');
   const playersRow = document.getElementById('sk-players-row');
   const playersLabel = document.getElementById('sk-players-label');
   const playersWrap = document.getElementById('sk-players');
+  const sieRow = document.getElementById('sk-sie-row');
+  const bettelRow = document.getElementById('sk-bettel-row');
+  const ramschWertRow = document.getElementById('sk-ramschwert-row');
+  const ramschHint = document.getElementById('sk-ramsch-hint');
   const augenRow = document.getElementById('sk-augen-row');
   const augenInput = document.getElementById('sk-augen');
+  const toutRow = document.getElementById('sk-tout-row');
+  const kontraRow = document.getElementById('sk-kontra-row');
+  const sieBox = document.getElementById('sk-sie');
+  const bettelBox = document.getElementById('sk-bettel-gewonnen');
+  const toutBox = document.getElementById('sk-tout');
+  const kontraBox = document.getElementById('sk-kontra');
+  const reBox = document.getElementById('sk-re');
+
+  function refreshVisibility() {
+    const isSolo = cfg.spieltyp === 'solo';
+    const isRamsch = cfg.spieltyp === 'ramsch';
+    const isBettel = isSolo && cfg.soloArt === 'bettel';
+    soloArtRow.classList.toggle('hidden', !isSolo);
+    sieRow.classList.toggle('hidden', !isSolo || isBettel);
+    bettelRow.classList.toggle('hidden', !isBettel);
+    ramschWertRow.classList.toggle('hidden', !isRamsch);
+    ramschHint.classList.toggle('hidden', !isRamsch);
+    toutRow.classList.toggle('hidden', !isSolo || cfg.sie || isBettel);
+    kontraRow.classList.toggle('hidden', isRamsch || cfg.sie);
+    augenRow.classList.toggle('hidden', isRamsch || cfg.sie || isBettel);
+  }
 
   document.querySelectorAll('#sk-spieltyp .pill').forEach(btn => {
     btn.addEventListener('click', () => {
       cfg.spieltyp = btn.dataset.v;
+      cfg.soloArt = cfg.spieltyp === 'solo' ? 'solo' : null;
       cfg.partei = []; cfg.spieler = null; cfg.verlierer = null;
+      cfg.kontra = false; cfg.re = false; cfg.tout = false; cfg.sie = false; cfg.bettelGewonnen = true;
+      cfg.ramschWert = 2;
+      kontraBox.checked = false; reBox.checked = false; reBox.disabled = true;
+      toutBox.checked = false; sieBox.checked = false; bettelBox.checked = true;
+      document.querySelectorAll('#sk-ramschwert .pill').forEach(b => b.classList.remove('selected'));
+      document.querySelector('#sk-ramschwert .pill[data-v="2"]').classList.add('selected');
+
       document.querySelectorAll('#sk-spieltyp .pill').forEach(b => b.classList.remove('selected'));
       btn.classList.add('selected');
+      document.querySelectorAll('#sk-soloart .pill').forEach(b => b.classList.remove('selected'));
+      document.querySelector('#sk-soloart .pill[data-v="solo"]').classList.add('selected');
 
       playersRow.classList.remove('hidden');
-      augenRow.classList.toggle('hidden', cfg.spieltyp === 'ramsch');
-
       if (cfg.spieltyp === 'sauspiel') {
         playersLabel.textContent = 'Spieler-Partei (genau 2 auswählen)';
-      } else if (cfg.spieltyp === 'wenz' || cfg.spieltyp === 'solo') {
+      } else if (cfg.spieltyp === 'solo') {
         playersLabel.textContent = 'Alleinspieler';
       } else {
         playersLabel.textContent = 'Verlierer (die meisten Augen)';
@@ -434,7 +531,7 @@ function openSchafkopfModal(g) {
               cfg.partei.push(i);
               pb.classList.add('selected');
             }
-          } else if (cfg.spieltyp === 'wenz' || cfg.spieltyp === 'solo') {
+          } else if (cfg.spieltyp === 'solo') {
             cfg.spieler = i;
             playersWrap.querySelectorAll('.pill').forEach(b => b.classList.remove('selected'));
             pb.classList.add('selected');
@@ -446,28 +543,70 @@ function openSchafkopfModal(g) {
           updateSchafkopfPreview();
         });
       });
+
+      refreshVisibility();
       updateSchafkopfPreview();
     });
   });
 
-  augenInput.addEventListener('input', updateSchafkopfPreview);
+  document.querySelectorAll('#sk-soloart .pill').forEach(btn => {
+    btn.addEventListener('click', () => {
+      cfg.soloArt = btn.dataset.v;
+      document.querySelectorAll('#sk-soloart .pill').forEach(b => b.classList.remove('selected'));
+      btn.classList.add('selected');
+      // Bei Wechsel Sie/Tout zurücksetzen, falls Bettel gewählt wird (nicht kombinierbar)
+      if (cfg.soloArt === 'bettel') {
+        cfg.sie = false; sieBox.checked = false;
+        cfg.tout = false; toutBox.checked = false;
+      }
+      refreshVisibility();
+      updateSchafkopfPreview();
+    });
+  });
 
-  document.getElementById('sk-klopfer-minus').addEventListener('click', () => {
-    cfg.klopfer = Math.max(0, cfg.klopfer - 1);
-    document.getElementById('sk-klopfer-val').textContent = cfg.klopfer;
+  bettelBox.addEventListener('change', () => {
+    cfg.bettelGewonnen = bettelBox.checked;
     updateSchafkopfPreview();
   });
-  document.getElementById('sk-klopfer-plus').addEventListener('click', () => {
-    cfg.klopfer = cfg.klopfer + 1;
-    document.getElementById('sk-klopfer-val').textContent = cfg.klopfer;
+
+  document.querySelectorAll('#sk-ramschwert .pill').forEach(btn => {
+    btn.addEventListener('click', () => {
+      cfg.ramschWert = Number(btn.dataset.v);
+      document.querySelectorAll('#sk-ramschwert .pill').forEach(b => b.classList.remove('selected'));
+      btn.classList.add('selected');
+      updateSchafkopfPreview();
+    });
+  });
+
+  sieBox.addEventListener('change', () => {
+    cfg.sie = sieBox.checked;
+    refreshVisibility();
     updateSchafkopfPreview();
   });
+
+  toutBox.addEventListener('change', () => {
+    cfg.tout = toutBox.checked;
+    updateSchafkopfPreview();
+  });
+
+  kontraBox.addEventListener('change', () => {
+    cfg.kontra = kontraBox.checked;
+    reBox.disabled = !cfg.kontra;
+    if (!cfg.kontra) { reBox.checked = false; cfg.re = false; }
+    updateSchafkopfPreview();
+  });
+  reBox.addEventListener('change', () => {
+    cfg.re = reBox.checked;
+    updateSchafkopfPreview();
+  });
+
+  augenInput.addEventListener('input', updateSchafkopfPreview);
 
   function currentCfgValid() {
     if (!cfg.spieltyp) return false;
     cfg.augen = Math.max(0, Math.min(120, Number(augenInput.value) || 0));
     if (cfg.spieltyp === 'sauspiel') return cfg.partei.length === 2;
-    if (cfg.spieltyp === 'wenz' || cfg.spieltyp === 'solo') return cfg.spieler !== null;
+    if (cfg.spieltyp === 'solo') return cfg.spieler !== null && !!cfg.soloArt;
     if (cfg.spieltyp === 'ramsch') return cfg.verlierer !== null;
     return false;
   }
@@ -485,7 +624,8 @@ function openSchafkopfModal(g) {
     }
     const result = buildSchafkopfRound(cfg, g.players.length);
     preview.innerHTML = `<div class="rp-row"><strong>${escapeHtml(result.desc)}</strong></div>` +
-      g.players.map((p, i) => `<div class="rp-row"><span>${escapeHtml(p)}</span><span class="${result.deltas[i] > 0 ? 'pos' : result.deltas[i] < 0 ? 'neg' : ''}">${result.deltas[i] > 0 ? '+' : ''}${result.deltas[i]}</span></div>`).join('');
+      g.players.map((p, i) => `<div class="rp-row"><span>${escapeHtml(p)}</span><span class="${result.deltas[i] > 0 ? 'pos' : result.deltas[i] < 0 ? 'neg' : ''}">${result.deltas[i] > 0 ? '+' : ''}${result.deltas[i]}</span></div>`).join('') +
+      `<div class="form-hint">${escapeHtml(result.detail)}</div>`;
     submitBtn.disabled = false;
   }
 
